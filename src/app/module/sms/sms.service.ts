@@ -427,7 +427,7 @@ const getOtpSmsLog = async () => {
         prisma.otpSmsLog.count({ where: { success: false, created_at: { gte: startOfDay } } }),
         prisma.otpSmsLog.count({ where: { success: true, created_at: { gte: weekAgo } } }),
         prisma.otpSmsLog.count({ where: { success: false, created_at: { gte: weekAgo } } }),
-        prisma.otpSmsLog.findMany({ orderBy: { created_at: "desc" }, take: 25 }),
+        prisma.otpSmsLog.findMany({ orderBy: { created_at: "desc" }, take: 300 }),
     ]);
 
     const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
