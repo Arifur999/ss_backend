@@ -66,6 +66,7 @@ export interface CachedAuthUser {
     owner_id: string | null;
     is_active: boolean;
     email_verified: boolean;
+    phone_verified: boolean;
     token_version: number;
     permissions: string[];
 }

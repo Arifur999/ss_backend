@@ -45,6 +45,7 @@ export const checkAuth = (...authRoles: Role[]) => async (req: Request, res: Res
                     owner_id: true,
                     is_active: true,
                     email_verified: true,
+                    phone_verified: true,
                     token_version: true,
                     permissions: true,
                 },
@@ -71,8 +72,11 @@ export const checkAuth = (...authRoles: Role[]) => async (req: Request, res: Res
         // Defense in depth: cookies are only issued after OTP verification,
         // but if a token somehow exists for an unverified account (e.g. the
         // account was un-verified by an admin), block it here too.
-        if (!user.email_verified && user.role !== Role.super_admin) {
-            throw new AppError(status.UNAUTHORIZED, "Unauthorized access! Email is not verified.");
+        //
+        // Confirmed means by email OR by phone: an account registered on the
+        // SMS form proves its number and never its address.
+        if (!user.email_verified && !user.phone_verified && user.role !== Role.super_admin) {
+            throw new AppError(status.UNAUTHORIZED, "Unauthorized access! Account is not verified.");
         }
 
         if (authRoles.length > 0 && !authRoles.includes(user.role)) {
