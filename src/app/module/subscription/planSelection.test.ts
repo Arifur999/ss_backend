@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TRIAL_DAYS, addDaysTo, freeTrialFields, hasLiveAccess, planSelectionFields, trialRefusal } from "./planSelection.js";
+import { TRIAL_DAYS, addDaysTo, freeTrialFields, hasLiveAccess, planSelectionFields, planSelectionStatus, trialRefusal } from "./planSelection.js";
 
 // The helper hands back a loose bag of columns; these are the few this file
 // reads out of it.
@@ -185,5 +185,21 @@ describe("freeTrialFields", () => {
 
     it("is what planSelectionFields writes for the free trial", () => {
         assert.deepEqual(planSelectionFields("free_trial", {}, NOW), freeTrialFields(NOW));
+    });
+});
+
+describe("planSelectionStatus", () => {
+    it("makes the account active when the trial is started", () => {
+        assert.equal(planSelectionStatus("free_trial"), "active");
+    });
+
+    /**
+     * "pending" means a payment is waiting for approval. Opening a checkout is
+     * not a payment, and writing pending there locked an owner with a live
+     * trial behind "Waiting for admin approval".
+     */
+    it("leaves the status alone when a paid plan is only selected", () => {
+        assert.equal(planSelectionStatus("monthly"), null);
+        assert.equal(planSelectionStatus("yearly"), null);
     });
 });

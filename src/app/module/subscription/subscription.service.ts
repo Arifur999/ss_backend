@@ -7,7 +7,7 @@ import { logAdminActivity } from "../../utils/activityLog.js";
 import { invalidateOwnerAccess } from "../../utils/authCache.js";
 import { checkOwnerSubscriptionExpiry } from "../../utils/subscription.js";
 import { PlatformSettingsService } from "../platformSettings/platformSettings.service.js";
-import { TRIAL_DAYS, planSelectionFields, trialRefusal } from "./planSelection.js";
+import { TRIAL_DAYS, planSelectionFields, planSelectionStatus, trialRefusal } from "./planSelection.js";
 import { IChoosePlanPayload, ISubmitManualPaymentPayload } from "./subscription.validation.js";
 
 // Returns the subscription plus any payment still awaiting super-admin
@@ -44,7 +44,7 @@ const getMySubscription = async (user: IRequestUser) => {
 // - monthly / yearly: records WHICH plan is being bought (pending_plan_type)
 //   and sends the owner to the manual bKash checkout. Nothing is charged, no
 //   payment row is created, no plan or date is written - the owner's access is
-//   left exactly as it was. That only changes when a super admin approves the
+//   and status are left exactly as they were. That only changes when a super admin approves the
 //   payment they submit via submitManualPayment() below.
 const choosePlan = async (payload: IChoosePlanPayload, user: IRequestUser) => {
     const existing = await prisma.ownerSubscription.findUnique({
@@ -90,11 +90,14 @@ const choosePlan = async (payload: IChoosePlanPayload, user: IRequestUser) => {
     // The rule lives in planSelection.ts, where it can be tested without a
     // database - see planSelection.test.ts for what it is allowed to change.
     const selectionFields = planSelectionFields(payload.plan_type, existing, now);
+    const selectionStatus = planSelectionStatus(payload.plan_type);
 
     const subscription = await prisma.ownerSubscription.update({
         where: { owner_id: user.ownerId },
         data: {
-            status: isTrial ? SubscriptionStatus.active : SubscriptionStatus.pending,
+            // Only the trial changes the status. A paid selection is not a
+            // payment - see planSelectionStatus.
+            ...(selectionStatus ? { status: selectionStatus } : {}),
             ...selectionFields,
             ...(payload.address?.trim() ? { address: payload.address.trim() } : {}),
         },
@@ -109,8 +112,8 @@ const choosePlan = async (payload: IChoosePlanPayload, user: IRequestUser) => {
             : "Selected yearly plan - redirected to manual bKash checkout",
     });
 
-    // Starting a trial grants access; picking a paid plan takes it away until
-    // payment is approved. Both have to apply on the very next request.
+    // Starting a trial grants access, and that has to apply on the very next
+    // request. (Picking a paid plan changes no access at all.)
     invalidateOwnerAccess(user.ownerId);
 
     return subscription;

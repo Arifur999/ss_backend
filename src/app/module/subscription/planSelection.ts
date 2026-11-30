@@ -149,3 +149,19 @@ export function planSelectionFields(
 
     return { pending_plan_type: planType };
 }
+
+/**
+ * What a plan selection writes to the account's status, or null for nothing.
+ *
+ * Starting the trial makes the account active. Clicking a paid plan must not
+ * touch the status at all, and for a long time it did: it wrote "pending",
+ * the word every screen reads as "a payment is in and awaiting approval".
+ * Nothing had been paid. An owner in the middle of a live trial who opened the
+ * yearly checkout to look at the price was locked behind "Waiting for admin
+ * approval" with only a sign-out button, and the super admin's list showed a
+ * payment to approve that did not exist. Only submitManualPayment, which has
+ * an actual transaction id in hand, may say pending.
+ */
+export function planSelectionStatus(planType: PlanTypeValue): "active" | null {
+    return planType === "free_trial" ? "active" : null;
+}
