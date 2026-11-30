@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import status from "http-status";
 import { env } from "../../../config/env.js";
-import { PlanStatus, Role, SubscriptionStatus } from "../../../generated/prisma/enums.js";
+import { Role, SubscriptionStatus } from "../../../generated/prisma/enums.js";
 import AppError from "../../errorHelpers/AppError.js";
 import { IRequestUser } from "../../interfaces/requestUser.interface.js";
 import { prisma } from "../../lib/prisma.js";
@@ -14,16 +14,6 @@ import { SIGNUP_SMS_CREDITS } from "../../utils/smsGrants.js";
 import { checkOwnerSubscriptionExpiry } from "../../utils/subscription.js";
 import { newSessionExp, sessionTimeLeftMs, tokenUtils } from "../../utils/token.js";
 import { ILoginPayload, IRegisterOwnerPayload } from "./auth.interface.js";
-
-// Imported rather than declared again: registration opens a trial window and
-// /choose-plan opens one too, and the two promising different lengths is the
-// kind of thing nobody notices until a customer counts the days.
-
-const addDays = (date: Date, days: number) => {
-    const next = new Date(date);
-    next.setDate(next.getDate() + days);
-    return next;
-};
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const toProfile = (user: any) => ({
