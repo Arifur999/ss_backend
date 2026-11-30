@@ -71,7 +71,23 @@ export function hasLiveAccess(existing: SubscriptionSnapshot, now: Date) {
     );
 }
 
+/**
+ * Whether any plan has ever actually run on this account.
+ *
+ * Read off the dates, not off a flag: a plan that ran has an expiry after its
+ * start, and the old registration - which started nothing - left the two on
+ * the same instant. The flag (trial_used) is only as good as every writer
+ * remembering to set it, and the super admin's own screens did not: a trial
+ * they switched on by hand left trial_used false, so when it ran out the owner
+ * could press the free-trial card and take a second fourteen days.
+ */
+export function hasEverRun(existing: { start_date?: Date | null; expiry_date?: Date | null }) {
+    if (existing.start_date == null || existing.expiry_date == null) return false;
+    return new Date(existing.expiry_date).getTime() > new Date(existing.start_date).getTime();
+}
+
 export type TrialSnapshot = SubscriptionSnapshot & {
+    start_date?: Date | null;
     status?: string | null;
     plan_type?: PlanTypeValue | string | null;
 };
@@ -83,9 +99,11 @@ export type TrialSnapshot = SubscriptionSnapshot & {
  * the trial writes plan_status "active" and clears blocked_reason, so a banned
  * sign-up whose trial was unused could lift its own ban.
  *
- * "used": the trial runs once - trial_used says so - and never on top of a plan
+ * "used": the trial runs once - trial_used says so, and so do the dates when
+ * some writer forgot the flag (see hasEverRun) - and never on top of a plan
  * that is actually live, because starting it would overwrite the paid time the
- * owner has left.
+ * owner has left. When a trial ends the account stays ended until a plan is
+ * paid for or the super admin extends it.
  *
  * What does NOT refuse it: having clicked a paid plan. That was the bug. The
  * old check read `plan_type === "monthly"`, and choosePlan wrote that plan_type
@@ -96,7 +114,7 @@ export type TrialSnapshot = SubscriptionSnapshot & {
  */
 export function trialRefusal(existing: TrialSnapshot, now: Date): "used" | "locked" | null {
     if (existing.status === "blocked" || existing.plan_status === "suspended") return "locked";
-    if (existing.trial_used) return "used";
+    if (existing.trial_used || hasEverRun(existing)) return "used";
     if (hasLiveAccess(existing, now)) return "used";
     return null;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TRIAL_DAYS, addDaysTo, freeTrialFields, hasLiveAccess, planSelectionFields, planSelectionStatus, trialRefusal } from "./planSelection.js";
+import { TRIAL_DAYS, addDaysTo, freeTrialFields, hasEverRun, hasLiveAccess, planSelectionFields, planSelectionStatus, trialRefusal } from "./planSelection.js";
 
 // The helper hands back a loose bag of columns; these are the few this file
 // reads out of it.
@@ -201,5 +201,39 @@ describe("planSelectionStatus", () => {
     it("leaves the status alone when a paid plan is only selected", () => {
         assert.equal(planSelectionStatus("monthly"), null);
         assert.equal(planSelectionStatus("yearly"), null);
+    });
+});
+
+describe("a trial that has ended stays ended", () => {
+    const registered = new Date("2026-08-01T05:30:00.000Z");
+
+    it("knows a plan ran when its expiry is after its start", () => {
+        assert.equal(hasEverRun({ start_date: registered, expiry_date: yesterday }), true);
+    });
+
+    it("knows nothing ran when the old registration left the two dates equal", () => {
+        assert.equal(hasEverRun({ start_date: registered, expiry_date: registered }), false);
+        assert.equal(hasEverRun({ start_date: registered, expiry_date: null }), false);
+        assert.equal(hasEverRun({}), false);
+    });
+
+    /**
+     * The hole this closes. The super admin switched a trial on by hand, which
+     * never set trial_used; fourteen days later the owner pressed the free
+     * card and was given fourteen more.
+     */
+    it("refuses a second trial even when the flag was never set", () => {
+        const ended = { plan_status: "expired", status: "expired", plan_type: "free_trial", trial_used: false, start_date: registered, expiry_date: yesterday };
+        assert.equal(trialRefusal(ended, NOW), "used");
+    });
+
+    it("refuses a trial after a paid plan has run out", () => {
+        const ended = { plan_status: "expired", status: "expired", plan_type: "monthly", trial_used: false, start_date: registered, expiry_date: yesterday };
+        assert.equal(trialRefusal(ended, NOW), "used");
+    });
+
+    it("still lets an account that never started anything take its trial", () => {
+        const untouched = { plan_status: "expired", status: "expired", plan_type: "free_trial", trial_used: false, start_date: registered, expiry_date: registered };
+        assert.equal(trialRefusal(untouched, NOW), null);
     });
 });
