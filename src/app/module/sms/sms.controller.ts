@@ -74,6 +74,11 @@ const getMasterBalance = catchAsync(async (req: Request, res: Response) => {
     sendResponse(res, { success: true, httpStatus: status.OK, message: "SMS balance retrieved successfully", data: result });
 });
 
+const getOtpSmsLog = catchAsync(async (req: Request, res: Response) => {
+    const result = await SmsService.getOtpSmsLog();
+    sendResponse(res, { success: true, httpStatus: status.OK, message: "Sign-in code SMS log retrieved successfully", data: result });
+});
+
 export const SmsController = {
     getMyWallet,
     getPackages,
@@ -88,4 +93,5 @@ export const SmsController = {
     getAllPurchases,
     updatePurchaseStatus,
     getMasterBalance,
+    getOtpSmsLog,
 };

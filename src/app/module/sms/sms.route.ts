@@ -21,6 +21,7 @@ router.delete("/admin/packages/:id", checkAuth(Role.super_admin), SmsController.
 router.get("/admin/purchases", checkAuth(Role.super_admin), SmsController.getAllPurchases);
 router.patch("/admin/purchases/:id", checkAuth(Role.super_admin), validateRequest(updateSmsPurchaseZodSchema), SmsController.updatePurchaseStatus);
 router.get("/admin/balance", checkAuth(Role.super_admin), SmsController.getMasterBalance);
+router.get("/admin/otp-log", checkAuth(Role.super_admin), SmsController.getOtpSmsLog);
 
 // ---- Owner ----
 router.get("/wallet", checkAuth(Role.owner), SmsController.getMyWallet);

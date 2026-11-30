@@ -1,3 +1,5 @@
+import { maskPhone } from "../../shared/loginIdentifier.js";
+import { env } from "../../../config/env.js";
 import status from "http-status";
 import type { SmsPurchase, User } from "../../../generated/prisma/client.js";
 import AppError from "../../errorHelpers/AppError.js";
@@ -8,6 +10,7 @@ import { escapeHtml, sendTemplatedEmail } from "../../utils/email.js";
 import {
     countSegments,
     getMramBalance,
+    isMramConfigured,
     isUnicodeMessage,
     normalizeNumber,
     sendSms as sendViaGateway,
@@ -332,6 +335,49 @@ const getMasterBalance = async () => {
     return getMramBalance();
 };
 
+// The sign-in codes the platform has tried to send by SMS.
+//
+// These are paid for from the master balance above, and when one cannot be
+// sent the code quietly goes to the account's email instead - which is right
+// for the person signing up, and invisible to whoever runs the platform. This
+// is where it becomes visible: how many went, how many did not, and the
+// gateway's own reason for each one that did not.
+const getOtpSmsLog = async () => {
+    const now = Date.now();
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const weekAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
+
+    const [sentToday, failedToday, sentWeek, failedWeek, recent] = await Promise.all([
+        prisma.otpSmsLog.count({ where: { success: true, created_at: { gte: startOfDay } } }),
+        prisma.otpSmsLog.count({ where: { success: false, created_at: { gte: startOfDay } } }),
+        prisma.otpSmsLog.count({ where: { success: true, created_at: { gte: weekAgo } } }),
+        prisma.otpSmsLog.count({ where: { success: false, created_at: { gte: weekAgo } } }),
+        prisma.otpSmsLog.findMany({ orderBy: { created_at: "desc" }, take: 25 }),
+    ]);
+
+    return {
+        // False means MRAM_API_KEY / MRAM_SENDER_ID are missing on the server:
+        // every code goes by email and nothing is even attempted.
+        gateway_configured: isMramConfigured(),
+        daily_cap: env.OTP_SMS_DAILY_CAP,
+        sent_today: sentToday,
+        failed_today: failedToday,
+        sent_7_days: sentWeek,
+        failed_7_days: failedWeek,
+        recent: recent.map((row) => ({
+            id: row.id,
+            // Masked: this list is for seeing what the gateway said, not for
+            // reading off who signed in.
+            phone: maskPhone(row.phone),
+            purpose: row.purpose,
+            success: row.success,
+            error: row.error,
+            created_at: row.created_at,
+        })),
+    };
+};
+
 // Renders the SMS-package purchase invoice email sent to an owner on approval.
 const buildSmsInvoiceHtml = (owner: User, purchase: SmsPurchase) => {
     const money = (n: number) => `Tk ${Number(n || 0).toLocaleString("en-US")}`;
@@ -384,4 +430,5 @@ export const SmsService = {
     getAllPurchases,
     updatePurchaseStatus,
     getMasterBalance,
+    getOtpSmsLog,
 };
