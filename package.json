@@ -16,6 +16,7 @@
     "push": "prisma db push",
     "seed": "tsx src/app/utils/seed.ts",
     "google:token": "tsx scripts/googleRefreshToken.ts",
+    "deploy:status": "node scripts/deployStatus.mjs",
     "lint": "eslint . --ext .ts",
     "test": "tsx --test \"src/**/*.test.ts\""
   },
