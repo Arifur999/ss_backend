@@ -5,6 +5,7 @@ import { Role, SubscriptionStatus } from "../../../generated/prisma/enums.js";
 import AppError from "../../errorHelpers/AppError.js";
 import { IRequestUser } from "../../interfaces/requestUser.interface.js";
 import { prisma } from "../../lib/prisma.js";
+import { businessSettingsFromRegistration } from "../../shared/businessDefaults.js";
 import { skipsLoginOtp } from "../../shared/loginOtp.js";
 import { TRIAL_DAYS, freeTrialFields, hasLiveAccess } from "../subscription/planSelection.js";
 import { logAdminActivity } from "../../utils/activityLog.js";
@@ -106,6 +107,22 @@ const registerOwner = async (payload: IRegisterOwnerPayload) => {
                 address: payload.address ?? "",
                 status: SubscriptionStatus.trial,
                 ...freeTrialFields(registeredAt),
+            },
+        });
+
+        // Business Info starts with what the owner has just typed, so they
+        // are not asked for their name, phone and address a second time and
+        // their first invoice does not go out headed "My Furniture". Theirs
+        // to edit from the profile menu afterwards.
+        await tx.businessSettings.create({
+            data: {
+                owner_id: user.id,
+                ...businessSettingsFromRegistration({
+                    businessName: payload.businessName,
+                    phone: payload.phone,
+                    email,
+                    address: payload.address,
+                }),
             },
         });
 
