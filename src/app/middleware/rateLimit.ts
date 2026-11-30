@@ -52,6 +52,35 @@ export const authEmailLimiter = rateLimit({
     },
 });
 
+// Anything that can send a text message. Each one is paid for from the
+// platform's own SMS balance, and a script asking for codes in a loop is how
+// that balance gets drained - so this sits beside the per-number and per-day
+// limits in shared/otpSms.ts, which catch what a spread of addresses gets past.
+export const smsCodeLimiter = rateLimit({
+    ...sharedOptions,
+    windowMs: 15 * 60 * 1000,
+    limit: 8,
+    message: {
+        success: false,
+        message: "Too many requests for a code. Please wait a few minutes and try again.",
+    },
+});
+
+// Signing in with a password. Higher than authAttemptLimiter because one real
+// sign-in can be three calls - the password, the code, and a resend between.
+export const passwordLoginLimiter = rateLimit({
+    ...sharedOptions,
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+});
+
+// Typing a code that signs in by itself.
+export const otpLoginLimiter = rateLimit({
+    ...sharedOptions,
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+});
+
 // Registration, so one address cannot open accounts in a loop.
 export const registerLimiter = rateLimit({
     ...sharedOptions,

@@ -19,6 +19,9 @@ export const registerOwnerZodSchema = z.object({
     email: z.email("Email must be a valid email address"),
     password: passwordSchema(),
     address: z.string("Address must be string").optional(),
+    // "sms" sends the confirmation code by text message. The phone app's
+    // installed builds send nothing here and keep getting the emailed code.
+    otpChannel: z.enum(["sms", "email"], "otpChannel must be sms or email").optional(),
 });
 
 export const loginZodSchema = z.object({
@@ -46,4 +49,54 @@ export const resetPasswordZodSchema = z.object({
     email: z.email("Email must be a valid email address"),
     otp: z.string("OTP must be string").length(6, "OTP must be exactly 6 digits"),
     password: passwordSchema(),
+});
+
+// ---------------------------------------------------------------------------
+// Signing in with a phone number - see auth.signin.service.ts.
+// ---------------------------------------------------------------------------
+
+// What was typed into "phone number or email". Read properly by
+// shared/loginIdentifier.ts; here it only has to be a short string.
+const identifier = z.string("Phone number or email must be string").trim().min(1, "Phone number or email is required").max(200, "Too long");
+const sixDigits = z.string("Code must be string").regex(/^\d{6}$/, "The code is 6 digits");
+// Not passwordSchema(): that is the rule for CHOOSING a password. A sign-in
+// only has to carry one, and an account from before the rule tightened must
+// still be able to type the password it has.
+const currentPassword = z.string("Password must be string").min(1, "Password is required").max(200, "Password is too long");
+
+export const loginStartZodSchema = z.object({ identifier });
+
+export const loginOtpZodSchema = z.object({
+    phone: z.string("Phone must be string").trim().min(1, "Phone number is required").max(40, "Too long"),
+    otp: sixDigits,
+});
+
+export const loginPasswordZodSchema = z.object({
+    identifier,
+    password: currentPassword,
+    otp: sixDigits.optional(),
+    channel: z.enum(["sms", "email"], "channel must be sms or email").optional(),
+});
+
+export const forgotPasswordAnyZodSchema = z.object({ identifier });
+
+export const resetPasswordAnyZodSchema = z.object({
+    identifier,
+    otp: sixDigits,
+    password: passwordSchema(),
+});
+
+export const twoFactorZodSchema = z.object({
+    enabled: z.boolean("enabled must be true or false"),
+    password: currentPassword,
+});
+
+export const loginPhoneRequestZodSchema = z.object({
+    phone: z.string("Phone must be string").trim().min(1, "Phone number is required").max(40, "Too long"),
+    password: currentPassword,
+});
+
+export const loginPhoneConfirmZodSchema = z.object({
+    phone: z.string("Phone must be string").trim().min(1, "Phone number is required").max(40, "Too long"),
+    otp: sixDigits,
 });
