@@ -16,7 +16,7 @@ import { AuthService, IRefreshTokenPayload } from "./auth.service.js";
  * (see shared/mobileClient.ts). Never both - a cookie the app does not know
  * about would outlive its own sign-out.
  */
-const deliverSession = (
+export const deliverSession = (
     req: Request,
     res: Response,
     result: { accessToken: string; refreshToken: string; sessionMaxAgeMs: number },
@@ -31,13 +31,17 @@ const deliverSession = (
 const registerOwner = catchAsync(async (req: Request, res: Response) => {
     // Registration never sets cookies any more: the account exists but stays
     // locked until the emailed OTP is verified (see verifyOtp below).
-    const result = await AuthService.registerOwner(req.body);
+    const result = await AuthService.registerOwner(req.body, req.ip ?? "");
 
     sendResponse(res, {
         success: true,
         httpStatus: status.CREATED,
-        message: "Verification code sent to your email",
-        data: result, // { needsEmailConfirmation: true, email }
+        message: "channel" in result && result.channel === "sms"
+            ? "Verification code sent to your phone"
+            : "Verification code sent to your email",
+        // { needsEmailConfirmation, email } from the email form;
+        // { needsPhoneConfirmation, phone, email, channel, target } from the SMS one.
+        data: result,
     });
 });
 
@@ -107,7 +111,9 @@ const resendOtp = catchAsync(async (req: Request, res: Response) => {
 });
 
 const forgotPassword = catchAsync(async (req: Request, res: Response) => {
-    const result = await AuthService.forgotPassword(req.body.email);
+    // "identifier" (a phone number or an email) from the website; "email"
+    // from the phone app's installed builds.
+    const result = await AuthService.forgotPassword(req.body.identifier ?? req.body.email, req.ip ?? "");
 
     sendResponse(res, {
         success: true,
@@ -118,7 +124,7 @@ const forgotPassword = catchAsync(async (req: Request, res: Response) => {
 });
 
 const resetPassword = catchAsync(async (req: Request, res: Response) => {
-    const result = await AuthService.resetPassword(req.body.email, req.body.otp, req.body.password);
+    const result = await AuthService.resetPassword(req.body.identifier ?? req.body.email, req.body.otp, req.body.password);
 
     sendResponse(res, {
         success: true,
