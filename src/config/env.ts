@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { parseReviewEmails } from "../app/shared/loginOtp.js";
+import { parseDailyCap } from "../app/shared/otpSms.js";
 
 dotenv.config();
 
@@ -21,6 +22,11 @@ interface ENVConfig {
     // Accounts that sign in without the emailed code - the app stores' review
     // logins. Comma-separated, empty by default; see shared/loginOtp.ts.
     REVIEW_LOGIN_EMAILS: string[];
+    // The most one-time codes the platform sends by SMS in a day; past it,
+    // codes go by email. These are paid for from the platform's own MRAM
+    // balance, so this is the ceiling on what a script hammering the sign-in
+    // page can cost. See shared/otpSms.ts.
+    OTP_SMS_DAILY_CAP: number;
     FRONTEND_URL: string;
     SUPER_ADMIN_EMAIL: string;
     SUPER_ADMIN_PASSWORD: string;
@@ -103,6 +109,7 @@ export const env: ENVConfig = {
     SESSION_DAYS: Number(process.env.SESSION_DAYS) > 0 ? Number(process.env.SESSION_DAYS) : 15,
     LOGIN_OTP_ENABLED: process.env.LOGIN_OTP_ENABLED !== "false",
     REVIEW_LOGIN_EMAILS: parseReviewEmails(process.env.REVIEW_LOGIN_EMAILS),
+    OTP_SMS_DAILY_CAP: parseDailyCap(process.env.OTP_SMS_DAILY_CAP),
     FRONTEND_URL: process.env.FRONTEND_URL || "http://localhost:5173",
     SUPER_ADMIN_EMAIL: process.env.SUPER_ADMIN_EMAIL as string,
     SUPER_ADMIN_PASSWORD: process.env.SUPER_ADMIN_PASSWORD as string,
