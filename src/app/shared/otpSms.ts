@@ -31,15 +31,20 @@ export const OTP_SMS_DEFAULT_DAILY_CAP = 1000;
 /**
  * The text message.
  *
- * Plain ASCII on purpose. A single Bangla character turns the whole message
- * into a "unicode" SMS, which fits 70 characters to a part instead of 160 and
- * is billed per part - this one stays a single part.
+ * In Bangla, and not by preference alone. The gateway (MRAM) runs every
+ * message past a content filter, and on the first day it refused both English
+ * wordings that were tried - "Furnify code: 482913. Valid for 5 minutes..."
+ * and "Your Furnify OTP is 482913..." - with 1004 "SPAM detected", while
+ * accepting a plain greeting, "Furnify: 482913", and this. What the two
+ * refused ones share is the English words "code" and "OTP"; the filter is
+ * evidently guarding against fake bank-code texts. So do not put either word
+ * back, and test any new wording from Super Admin > SMS before saving it.
  *
- * The code comes early so it shows in the notification preview, and the word
- * "code" sits beside it because that is what phones look for when they offer
- * to fill it in.
+ * A Bangla message is a "unicode" SMS: 70 characters to a part instead of 160,
+ * billed per part. This one is 68 with a six-digit code and "Furnify", so it
+ * stays a single part - count before lengthening it.
  */
-export const DEFAULT_OTP_SMS_TEMPLATE = "{{app}} code: {{code}}. Valid for {{minutes}} minutes. Never share this code with anyone.";
+export const DEFAULT_OTP_SMS_TEMPLATE = "আপনার {{app}} লগইন কোড {{code}}। মেয়াদ {{minutes}} মিনিট। কোডটি কাউকে দেবেন না।";
 
 /**
  * Why a template cannot be used, or null when it can.

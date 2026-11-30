@@ -29,20 +29,29 @@ describe("otpSmsText", () => {
 
     it("carries the code and how long it lasts", () => {
         assert.ok(text.includes("482913"));
-        assert.ok(text.includes("5 minutes"));
+        assert.ok(text.includes("5 মিনিট"));
     });
 
     /**
-     * One non-ASCII character makes the gateway send it as unicode: 70
-     * characters to a part instead of 160, billed per part.
+     * It is Bangla, so it goes as unicode: 70 characters to a part, billed
+     * per part. One part is the budget.
      */
-    it("is plain ASCII and fits one SMS part", () => {
-        assert.ok(/^[\x20-\x7E]+$/.test(text), "non-ASCII character in the OTP text");
-        assert.ok(text.length <= 160, `${text.length} characters`);
+    it("fits one SMS part", () => {
+        assert.deepEqual(smsParts(text), { unicode: true, length: text.length, parts: 1 });
     });
 
     it("tells the owner not to pass it on", () => {
-        assert.ok(/never share/i.test(text));
+        assert.ok(text.includes("কাউকে দেবেন না"));
+    });
+
+    /**
+     * MRAM's content filter refused both wordings that had these English
+     * words in them with 1004 "SPAM detected", and every code went by email
+     * for a day. Whoever rewrites the message must not bring them back.
+     */
+    it("has neither of the words the gateway's spam filter refuses", () => {
+        assert.ok(!/\bcode\b/i.test(text), "the word 'code' is back in the OTP text");
+        assert.ok(!/\botp\b/i.test(text), "the word 'OTP' is back in the OTP text");
     });
 });
 
