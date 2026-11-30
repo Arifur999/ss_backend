@@ -65,4 +65,8 @@ export const otpSmsTestZodSchema = z.object({
     phone: z.string("Phone must be string").trim().min(1, "Phone number is required").max(40, "Too long"),
     // Absent tests the saved wording; present tests this one without saving it.
     template: z.string("Template must be string").max(400, "The message is too long").optional(),
+    // Which of the gateway's two routes to try. Real codes go out as
+    // "transactional"; the other is here to find out whether the route is
+    // what the gateway objects to.
+    label: z.enum(["transactional", "promotional"], "label must be transactional or promotional").optional(),
 });

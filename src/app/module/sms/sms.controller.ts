@@ -85,7 +85,7 @@ const setOtpSmsTemplate = catchAsync(async (req: Request, res: Response) => {
 });
 
 const sendOtpSmsTest = catchAsync(async (req: Request, res: Response) => {
-    const result = await SmsService.sendOtpSmsTest(req.body.phone, req.body.template);
+    const result = await SmsService.sendOtpSmsTest(req.body.phone, req.body.template, req.body.label);
     sendResponse(res, {
         success: true,
         httpStatus: status.OK,

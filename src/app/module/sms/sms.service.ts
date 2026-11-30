@@ -371,7 +371,17 @@ const setOtpSmsTemplate = async (rawTemplate: string) => {
 // Send one sample code SMS to a number the super admin names, and hand back
 // what the gateway said. The code in it (123456) opens nothing: no code is
 // stored anywhere. This is how a wording is tried before it is saved.
-const sendOtpSmsTest = async (rawPhone: string, rawTemplate: string | undefined) => {
+//
+// A test is deliberately looser than what may be saved. It may be any text at
+// all - with no {{code}} in it - and may go out under either gateway label,
+// because the question a refused test raises is WHAT the gateway objects to:
+// the wording, codes in general, or this account sending anything. A plain
+// "hello" that is also refused answers that in one press.
+const sendOtpSmsTest = async (
+    rawPhone: string,
+    rawTemplate: string | undefined,
+    label: "transactional" | "promotional" = "transactional",
+) => {
     const phone = normalizeBdPhone(rawPhone);
     if (!phone) throw new AppError(status.BAD_REQUEST, BD_PHONE_MESSAGE);
 
@@ -380,11 +390,15 @@ const sendOtpSmsTest = async (rawPhone: string, rawTemplate: string | undefined)
         const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
         template = settings?.otp_sms_template ?? "";
     }
-    const problem = otpTemplateProblem(template);
-    if (problem) throw new AppError(status.BAD_REQUEST, problem);
+    const typed = String(template ?? "").trim();
+    if (typed.length > 400) throw new AppError(status.BAD_REQUEST, "The message is too long.");
 
-    const message = otpSmsText(PRODUCT_NAME, "123456", OTP_SMS_TTL_MINUTES, template);
-    const result = await sendViaGateway(normalizeNumber(phone), message, "transactional");
+    // With a {{code}} it is rendered as the real thing would be; without one
+    // it goes exactly as typed.
+    const message = typed && otpTemplateProblem(typed) !== null
+        ? typed
+        : otpSmsText(PRODUCT_NAME, "123456", OTP_SMS_TTL_MINUTES, typed);
+    const result = await sendViaGateway(normalizeNumber(phone), message, label);
 
     await prisma.otpSmsLog.create({
         data: { phone, purpose: "test", success: result.success, error: result.success ? "" : result.error.slice(0, 300) },
@@ -396,6 +410,7 @@ const sendOtpSmsTest = async (rawPhone: string, rawTemplate: string | undefined)
         // The gateway's own words, whatever we read them as.
         raw: result.raw.slice(0, 300),
         message,
+        label,
         parts: smsParts(message),
     };
 };
