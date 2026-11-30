@@ -38,6 +38,9 @@ export type SentCode = {
 
 const HOUR = 60 * 60 * 1000;
 
+/** What a super admin's test send is logged as. Counted in the day's bill, never against a number's limit. */
+export const TEST_PURPOSE = "test";
+
 /**
  * Asked for again inside the cooldown.
  *
@@ -100,8 +103,12 @@ export const sendLoginCode = async (input: {
         // who tried to register five times was then refused outright, with no
         // code sent by any route.
         const [lastHour, lastDay, platformToday, latestAttempts] = await Promise.all([
-            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, created_at: { gte: new Date(now - HOUR) } } }),
-            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, created_at: { gte: new Date(now - 24 * HOUR) } } }),
+            // Not the super admin's test messages either. Five of those, sent
+            // to find a wording the gateway would carry, used up the owner's
+            // own number for the hour - and the first real code after the fix
+            // was refused as "too many".
+            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, purpose: { not: TEST_PURPOSE }, created_at: { gte: new Date(now - HOUR) } } }),
+            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, purpose: { not: TEST_PURPOSE }, created_at: { gte: new Date(now - 24 * HOUR) } } }),
             prisma.otpSmsLog.count({ where: { success: true, created_at: { gte: startOfDay } } }),
             prisma.otpSmsLog.findMany({
                 orderBy: { created_at: "desc" },

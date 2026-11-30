@@ -1,3 +1,4 @@
+import { TEST_PURPOSE } from "../../utils/loginCode.js";
 import { PRODUCT_NAME } from "../../config/brand.js";
 import { BD_PHONE_MESSAGE, normalizeBdPhone } from "../../shared/bdPhone.js";
 import { DEFAULT_OTP_SMS_TEMPLATE, OTP_SMS_TTL_MINUTES, otpSmsText, otpTemplateProblem, smsParts } from "../../shared/otpSms.js";
@@ -401,7 +402,7 @@ const sendOtpSmsTest = async (
     const result = await sendViaGateway(normalizeNumber(phone), message, label);
 
     await prisma.otpSmsLog.create({
-        data: { phone, purpose: "test", success: result.success, error: result.success ? "" : result.error.slice(0, 300) },
+        data: { phone, purpose: TEST_PURPOSE, success: result.success, error: result.success ? "" : result.error.slice(0, 300) },
     });
 
     return {
