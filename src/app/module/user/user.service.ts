@@ -1,3 +1,5 @@
+import { normalizeBdPhone } from "../../shared/bdPhone.js";
+import { loginPhoneAfterEdit } from "../../shared/loginFlow.js";
 import bcrypt from "bcryptjs";
 import status from "http-status";
 import AppError from "../../errorHelpers/AppError.js";
@@ -32,6 +34,22 @@ const listTeamUsers = async (user: IRequestUser) => {
     return users.map(toTeamUser);
 };
 
+/**
+ * The sign-in number a typed contact phone may become, or null.
+ *
+ * Null when it is not a phone number, and null when another account already
+ * signs in with it - a sign-in number belongs to one account. The contact
+ * phone is saved either way; only the sign-in number is withheld, and that
+ * account goes on signing in with its email until it sets a number of its own
+ * under Settings.
+ */
+const claimableLoginPhone = async (rawPhone: string | undefined, selfId?: string): Promise<string | null> => {
+    const typed = normalizeBdPhone(rawPhone ?? "");
+    if (!typed) return null;
+    const holder = await prisma.user.findUnique({ where: { login_phone: typed }, select: { id: true } });
+    return holder && holder.id !== selfId ? null : typed;
+};
+
 const createTeamUser = async (payload: ICreateTeamUserPayload, user: IRequestUser) => {
     const email = payload.email.trim().toLowerCase();
 
@@ -50,6 +68,10 @@ const createTeamUser = async (payload: ICreateTeamUserPayload, user: IRequestUse
             full_name: payload.full_name,
             role: payload.role,
             phone: payload.phone ?? "",
+            // The number the owner typed is the one this person will sign in
+            // with. Unproved: their first sign-in is with the password, which
+            // then confirms the number by SMS.
+            login_phone: await claimableLoginPhone(payload.phone),
             avatar_url: payload.avatar_url ?? "",
             owner_id: user.ownerId,
             // Unknown names are dropped rather than rejected, so a frontend from
@@ -82,7 +104,15 @@ const updateTeamUser = async (payload: IUpdateTeamUserPayload, user: IRequestUse
     const data: Record<string, any> = {};
     if (payload.role !== undefined) data.role = payload.role;
     if (payload.full_name !== undefined) data.full_name = payload.full_name;
-    if (payload.phone !== undefined) data.phone = payload.phone;
+    if (payload.phone !== undefined) {
+        data.phone = payload.phone;
+        // Correcting a staff member's phone corrects the number they sign in
+        // with - unless they have already proved a number, which is then
+        // theirs to change. See loginPhoneAfterEdit.
+        if (loginPhoneAfterEdit({ verified: target.phone_verified, typed: "" }) !== undefined) {
+            data.login_phone = await claimableLoginPhone(payload.phone, target.id);
+        }
+    }
     if (payload.avatar_url !== undefined) data.avatar_url = payload.avatar_url;
     if (payload.is_active !== undefined) data.is_active = payload.is_active;
     if (payload.permissions !== undefined) data.permissions = sanitizePermissions(payload.permissions);
@@ -113,7 +143,16 @@ const updateOwnProfile = async (payload: IUpdateOwnProfilePayload, user: IReques
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const data: Record<string, any> = {};
     if (payload.full_name !== undefined) data.full_name = payload.full_name;
-    if (payload.phone !== undefined) data.phone = payload.phone;
+    if (payload.phone !== undefined) {
+        data.phone = payload.phone;
+        // Same rule as for staff: an unproved sign-in number follows the
+        // contact phone; a proved one changes only through Settings > Security,
+        // with a code sent to the new number.
+        const current = await prisma.user.findUnique({ where: { id: user.userId }, select: { phone_verified: true } });
+        if (current && loginPhoneAfterEdit({ verified: current.phone_verified, typed: "" }) !== undefined) {
+            data.login_phone = await claimableLoginPhone(payload.phone, user.userId);
+        }
+    }
     if (payload.avatar_url !== undefined) data.avatar_url = payload.avatar_url;
 
     const updated = await prisma.user.update({
