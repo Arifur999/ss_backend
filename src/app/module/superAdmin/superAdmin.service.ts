@@ -9,6 +9,7 @@ import { invalidateAuthCaches, invalidateOwnerAccess } from "../../utils/authCac
 import { sendTemplatedEmail } from "../../utils/email.js";
 import { buildPlanGiftCardHtml, planGiftCardSubject } from "../../utils/giftCard.js";
 import { buildTrialExtendedHtml, trialExtendedSubject } from "../../utils/trialExtended.js";
+import { hasEverRun } from "../subscription/planSelection.js";
 import { planSmsCredits } from "../../utils/smsGrants.js";
 import { fillMonths, money2, monthWindow, PAID_STATUS, PAID_SUBSCRIPTION_WHERE, toMonthMap } from "../../shared/revenueSeries.js";
 import { IUpdateOwnerSubscriptionPayload, IUpdateSubscriptionPaymentPayload } from "./superAdmin.validation.js";
@@ -46,10 +47,18 @@ const updateOwnerSubscription = async (
         throw new AppError(status.NOT_FOUND, "Owner subscription not found");
     }
 
+    // Whatever this edit switches on counts as the account's one free start.
+    // Without it a trial granted from this screen left trial_used false, and
+    // the owner could take a second trial from the plan card when it ran out.
+    const nextStart = payload.start_date ? new Date(payload.start_date) : existing.start_date;
+    const nextExpiry = payload.expiry_date ? new Date(payload.expiry_date) : existing.expiry_date;
+    const ranNow = hasEverRun({ start_date: nextStart, expiry_date: nextExpiry });
+
     const updated = await prisma.ownerSubscription.update({
         where: { owner_id: ownerId },
         data: {
             ...payload,
+            ...(ranNow ? { trial_used: true } : {}),
             start_date: payload.start_date ? new Date(payload.start_date) : undefined,
             expiry_date: payload.expiry_date ? new Date(payload.expiry_date) : undefined,
             active_until:
@@ -100,6 +109,9 @@ const grantTrialExtension = async (ownerId: string, admin: IRequestUser) => {
             expiry_date: newExpiry,
             active_until: newExpiry,
             trial_end: newExpiry,
+            // An extension is trial time: once it ends, the plan card must not
+            // offer a fresh trial on top of it.
+            trial_used: true,
             blocked_reason: "",
         },
     });
