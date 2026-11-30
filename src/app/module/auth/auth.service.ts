@@ -6,12 +6,15 @@ import AppError from "../../errorHelpers/AppError.js";
 import { IRequestUser } from "../../interfaces/requestUser.interface.js";
 import { prisma } from "../../lib/prisma.js";
 import { businessSettingsFromRegistration } from "../../shared/businessDefaults.js";
+import { isAccountVerified, legacyLoginNeedsEmailCode } from "../../shared/loginFlow.js";
+import { parseLoginIdentifier, type LoginIdentifier } from "../../shared/loginIdentifier.js";
 import { skipsLoginOtp } from "../../shared/loginOtp.js";
 import { TRIAL_DAYS, freeTrialFields, hasLiveAccess } from "../subscription/planSelection.js";
 import { logAdminActivity } from "../../utils/activityLog.js";
 import { invalidateUser } from "../../utils/authCache.js";
 import { sendTemplatedEmail } from "../../utils/email.js";
-import { OTP_PURPOSE_RESET_PASSWORD, otpUtils } from "../../utils/otp.js";
+import { sendLoginCode } from "../../utils/loginCode.js";
+import { OTP_PURPOSE_PASSWORD_STEP, OTP_PURPOSE_RESET_PASSWORD, otpUtils } from "../../utils/otp.js";
 import { SIGNUP_SMS_CREDITS } from "../../utils/smsGrants.js";
 import { checkOwnerSubscriptionExpiry } from "../../utils/subscription.js";
 import { newSessionExp, sessionTimeLeftMs, tokenUtils } from "../../utils/token.js";
@@ -19,7 +22,7 @@ import { buildTrialStartedHtml, trialStartedSubject } from "../../utils/trialSta
 import { ILoginPayload, IRegisterOwnerPayload } from "./auth.interface.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const toProfile = (user: any) => ({
+export const toProfile = (user: any) => ({
     id: user.id,
     owner_id: user.owner_id,
     full_name: user.full_name,
@@ -29,6 +32,10 @@ const toProfile = (user: any) => ({
     avatar_url: user.avatar_url,
     branch_id: user.branch_id,
     is_active: user.is_active,
+    // How this account signs in - shown and changed under Settings > Security.
+    login_phone: user.login_phone ?? null,
+    phone_verified: Boolean(user.phone_verified),
+    two_factor_enabled: Boolean(user.two_factor_enabled),
     // The app hides menu entries this user cannot use. Presentation only - every
     // one of those routes is guarded on the server too.
     permissions: user.permissions ?? [],
@@ -57,14 +64,43 @@ const buildTokenPayload = (user: {
     tokenVersion: user.token_version ?? 0,
 });
 
-const registerOwner = async (payload: IRegisterOwnerPayload) => {
+const registerOwner = async (payload: IRegisterOwnerPayload, ip = "") => {
     const email = payload.email.trim().toLowerCase();
+    // The website asks for the code by SMS. The phone app's installed builds
+    // send no otpChannel and get the emailed code they know how to ask for.
+    const bySms = payload.otpChannel === "sms";
 
     const existingUser = await prisma.user.findUnique({ where: { email } });
 
-    if (existingUser) {
+    // An address held by an account nobody ever confirmed is not taken: that
+    // registration was abandoned at the code, and its author - very often the
+    // same person, back for a second try - never got in. On the SMS form the
+    // new registration replaces it rather than being told the email "already
+    // exists" with no way to recover an account whose code has long expired.
+    // Nothing is lost: an unconfirmed account has never had a session, so it
+    // holds no business data.
+    const replaceStale = bySms && existingUser !== null && existingUser.role === Role.owner && !isAccountVerified(existingUser);
+
+    if (existingUser && !replaceStale) {
         throw new AppError(status.CONFLICT, "An account with this email already exists");
     }
+
+    // One account per sign-in number. A confirmed account holding it means
+    // this person already has an account - they should sign in. An unconfirmed
+    // one holding it proves nothing (anyone can type anyone's number into a
+    // form), so it is not allowed to keep the number from its real owner.
+    const phoneHolder = payload.phone
+        ? await prisma.user.findUnique({ where: { login_phone: payload.phone } })
+        : null;
+    const holderIsOther = phoneHolder !== null && phoneHolder.id !== existingUser?.id;
+
+    if (bySms && holderIsOther && isAccountVerified(phoneHolder)) {
+        throw new AppError(status.CONFLICT, "An account already uses this phone number. Please sign in instead.");
+    }
+
+    // The old email form never refused a shared phone and must not start now;
+    // there the number simply is not claimed while somebody else holds it.
+    const claimPhone = Boolean(payload.phone) && (bySms || !holderIsOther);
 
     const hashedPassword = await bcrypt.hash(payload.password, 10);
     const registeredAt = new Date();
@@ -84,12 +120,23 @@ const registerOwner = async (payload: IRegisterOwnerPayload) => {
     // registering and pressing that card cannot write different things. The
     // existing snapshot is {} because there is nothing to carry over yet.
     const result = await prisma.$transaction(async (tx) => {
+        if (replaceStale && existingUser) {
+            // The subscription, SMS wallet and the rest follow the user row by
+            // foreign key; Business Info has no such link and is removed here.
+            await tx.businessSettings.deleteMany({ where: { owner_id: existingUser.id } });
+            await tx.user.delete({ where: { id: existingUser.id } });
+        }
+        if (bySms && holderIsOther && phoneHolder) {
+            await tx.user.update({ where: { id: phoneHolder.id }, data: { login_phone: null } });
+        }
+
         const user = await tx.user.create({
             data: {
                 email,
                 password: hashedPassword,
                 full_name: payload.fullName,
                 phone: payload.phone,
+                login_phone: claimPhone ? payload.phone : null,
                 role: Role.owner,
             },
         });
@@ -141,10 +188,32 @@ const registerOwner = async (payload: IRegisterOwnerPayload) => {
         detail: `${payload.businessName} registered with a ${TRIAL_DAYS}-day free trial`,
     });
 
-    // SaaS email verification gate:
-    // registration does NOT log the user in. We send a 6-digit OTP to their
-    // inbox and the frontend shows the "enter code" screen. Cookies are only
-    // issued after /auth/verify-otp succeeds.
+    // Registration does NOT log the user in. A 6-digit code goes out and the
+    // frontend shows the "enter code" screen; a session only starts once the
+    // code has been typed back.
+    if (bySms) {
+        // By SMS, from the platform's own balance, falling back to the inbox
+        // if the text cannot be sent. The code is a "password step" code: it
+        // is only accepted together with the password just chosen (see
+        // AuthSignInService.loginWithPassword), so nobody but the person who
+        // filled in this form can confirm the account.
+        const sent = await sendLoginCode({
+            user: result.user,
+            purpose: OTP_PURPOSE_PASSWORD_STEP,
+            phone: result.user.login_phone,
+            allowEmail: true,
+            ip,
+        });
+
+        return {
+            needsPhoneConfirmation: true as const,
+            phone: payload.phone,
+            email,
+            channel: sent.channel,
+            target: sent.target,
+        };
+    }
+
     await otpUtils.issueOtp(email, payload.fullName);
 
     return {
@@ -159,7 +228,7 @@ const registerOwner = async (payload: IRegisterOwnerPayload) => {
 // Never blocks on subscription status: pending / expired / blocked owners all
 // sign in, and the frontend's ProtectedRoute shows the matching lock screen
 // (expired owners are sent to checkout so they can pay again).
-const issueSession = async (user: {
+export const issueSession = async (user: {
     id: string; email: string; full_name: string; role: Role;
     owner_id: string | null; phone: string; is_active: boolean;
     email_verified: boolean; branch_id: string | null;
@@ -202,7 +271,7 @@ const issueSession = async (user: {
 //
 // Never throws and is never awaited by the caller: a mail provider having a
 // bad minute must not stop somebody signing in.
-const sendTrialStartedEmail = async (user: { id: string; email: string; full_name: string }) => {
+export const sendTrialStartedEmail = async (user: { id: string; email: string; full_name: string }) => {
     try {
         const [subscription, settings] = await Promise.all([
             prisma.ownerSubscription.findUnique({ where: { owner_id: user.id } }),
@@ -251,8 +320,9 @@ const verifyEmailOtp = async (email: string, code: string) => {
     invalidateUser(user.id);
 
     // First confirmation only. Every later login passes through here too, and
-    // a returning owner has no trial starting.
-    if (!user.email_verified && user.role === Role.owner) {
+    // a returning owner has no trial starting. "First" means of the account:
+    // one already confirmed by phone has had this email.
+    if (!isAccountVerified(user) && user.role === Role.owner) {
         void sendTrialStartedEmail(verifiedUser);
     }
 
@@ -280,34 +350,71 @@ const resendVerificationOtp = async (email: string) => {
 // Step 1 of "forgot password": email a 6-digit reset code. Always responds
 // success (never reveals whether the email is registered), but only sends a
 // code when the account actually exists.
-const forgotPassword = async (email: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
+//
+// "identifier" is a phone number or an email address. The code goes to
+// something this account has PROVED it owns, never merely to what it typed:
+// a reset code is a key to the whole account, and a mistyped number or
+// address belongs to a stranger. So an unproved sign-in number is never texted
+// one, and an unproved email address is never mailed one.
+export const findUserByIdentifier = (identifier: LoginIdentifier) =>
+    identifier.kind === "phone"
+        ? prisma.user.findUnique({ where: { login_phone: identifier.phone } })
+        : prisma.user.findUnique({ where: { email: identifier.email } });
 
-    // The owner asked for a clear signal when the email isn't registered, so we
-    // tell the user directly (and send NO code) instead of the privacy-friendly
-    // "if an account exists..." response.
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (!user) {
-        throw new AppError(status.NOT_FOUND, "This email is not registered. Please use the email you signed up with.");
+export const notRegisteredError = (identifier: LoginIdentifier) =>
+    identifier.kind === "phone"
+        ? new AppError(status.NOT_FOUND, "No account uses this phone number. Please check the number, or register.")
+        // The owner asked for a clear signal when the email is not registered,
+        // rather than the privacy-friendly "if an account exists..." answer.
+        : new AppError(status.NOT_FOUND, "This email is not registered. Please use the email you signed up with.");
+
+const forgotPassword = async (rawIdentifier: string, ip = "") => {
+    const identifier = parseLoginIdentifier(rawIdentifier);
+    if (!identifier) {
+        throw new AppError(status.BAD_REQUEST, "Please enter a valid phone number or email address");
     }
 
-    // resendOtp, not issueOtp: this is the path an attacker would use to mint a
-    // fresh code after burning the five attempts on the last one. issueOtp has
-    // no cooldown, so calling it directly here meant the attempt cap could be
-    // reset at will. resendOtp applies the 60s wait and issues the code itself.
-    await otpUtils.resendOtp(normalizedEmail, user.full_name, OTP_PURPOSE_RESET_PASSWORD);
+    const user = await findUserByIdentifier(identifier);
+    if (!user) throw notRegisteredError(identifier);
 
-    return { message: "A reset code has been sent to your email." };
+    // Nobody ever confirmed this account, so there is nobody to hand it back
+    // to. Registering again replaces it.
+    if (!isAccountVerified(user)) {
+        throw new AppError(status.BAD_REQUEST, "This account was never confirmed. Please register again.");
+    }
+
+    const smsPhone = user.login_phone && user.phone_verified ? user.login_phone : null;
+
+    // sendLoginCode applies the 60s wait itself. That wait matters here: this
+    // is the path an attacker would use to mint a fresh code after burning the
+    // five attempts on the last one.
+    const sent = await sendLoginCode({
+        user,
+        purpose: OTP_PURPOSE_RESET_PASSWORD,
+        phone: smsPhone,
+        allowEmail: user.email_verified,
+        // Whoever typed their email expects the code in their inbox.
+        preferEmail: identifier.kind === "email",
+        ip,
+    });
+
+    return {
+        channel: sent.channel,
+        target: sent.target,
+        message: sent.channel === "sms"
+            ? "A reset code has been sent to your phone number."
+            : "A reset code has been sent to your email.",
+    };
 };
 
 // Step 2: verify the reset code and set the new password.
-const resetPassword = async (email: string, code: string, newPassword: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-
-    const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+const resetPassword = async (rawIdentifier: string, code: string, newPassword: string) => {
+    const identifier = parseLoginIdentifier(rawIdentifier);
+    const user = identifier ? await findUserByIdentifier(identifier) : null;
     if (!user) {
-        throw new AppError(status.NOT_FOUND, "No account found with this email");
+        throw new AppError(status.NOT_FOUND, "No account found for this phone number or email");
     }
+    const normalizedEmail = user.email;
 
     // Throws on wrong/expired/over-attempted codes.
     await otpUtils.verifyOtp(normalizedEmail, code, OTP_PURPOSE_RESET_PASSWORD);
@@ -354,14 +461,23 @@ const loginUser = async (payload: ILoginPayload) => {
     // the accounts listed in REVIEW_LOGIN_EMAILS - the app stores' reviewers,
     // who cannot read the code - sign in with their password alone.
     // Unverified accounts still have to confirm their email.
-    if (skipsLoginOtp({ otpEnabled: env.LOGIN_OTP_ENABLED, reviewEmails: env.REVIEW_LOGIN_EMAILS, email: user.email, emailVerified: user.email_verified })) {
+    //
+    // Past that, the emailed code is asked for only when the user has turned
+    // two-step sign-in on, or when the account has never been confirmed at
+    // all - see legacyLoginNeedsEmailCode.
+    const codesSwitchedOff = skipsLoginOtp({
+        otpEnabled: env.LOGIN_OTP_ENABLED,
+        reviewEmails: env.REVIEW_LOGIN_EMAILS,
+        email: user.email,
+        emailVerified: isAccountVerified(user),
+    });
+    if (!legacyLoginNeedsEmailCode(user, codesSwitchedOff)) {
         return issueSession(user);
     }
 
-    // Two-factor gate: the password alone never logs anyone in. Every sign-in
-    // mails a fresh 6-digit code, and tokens are only issued once that code is
-    // submitted to verifyEmailOtp. This also covers the old "email was never
-    // verified" case - that same step marks the account verified.
+    // The code step: a fresh 6-digit code is mailed, and tokens are only
+    // issued once it is submitted to verifyEmailOtp - which is also what marks
+    // a never-confirmed account as confirmed.
     try {
         await otpUtils.issueOtp(user.email, user.full_name);
     } catch (error) {
