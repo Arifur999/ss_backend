@@ -5,7 +5,7 @@ import AppError from "../errorHelpers/AppError.js";
 import { prisma } from "../lib/prisma.js";
 import { type CodeChannel } from "../shared/loginFlow.js";
 import { maskEmail, maskPhone } from "../shared/loginIdentifier.js";
-import { OTP_RESEND_COOLDOWN_SECONDS, OTP_SMS_TTL_MINUTES, otpSmsText, smsSendVerdict } from "../shared/otpSms.js";
+import { GATEWAY_REST_AFTER_FAILURES, OTP_RESEND_COOLDOWN_SECONDS, OTP_SMS_TTL_MINUTES, gatewayResting, otpSmsText, smsSendVerdict } from "../shared/otpSms.js";
 import { sendOtpEmail } from "./email.js";
 import { normalizeNumber, sendSms } from "./mram.js";
 import { createOtp, discardOtp, secondsSinceLastOtp, setOtpChannel } from "./otp.js";
@@ -93,11 +93,25 @@ export const sendLoginCode = async (input: {
         const startOfDay = new Date(now);
         startOfDay.setHours(0, 0, 0, 0);
 
-        const [lastHour, lastDay, platformToday] = await Promise.all([
-            prisma.otpSmsLog.count({ where: { phone: input.phone, created_at: { gte: new Date(now - HOUR) } } }),
-            prisma.otpSmsLog.count({ where: { phone: input.phone, created_at: { gte: new Date(now - 24 * HOUR) } } }),
+        // Only texts that actually WENT count against a number. The limits are
+        // there to stop one phone being texted over and over and the balance
+        // being spent - a refused send did neither. Counting refusals as well
+        // meant that while the gateway was turning everything away, a person
+        // who tried to register five times was then refused outright, with no
+        // code sent by any route.
+        const [lastHour, lastDay, platformToday, latestAttempts] = await Promise.all([
+            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, created_at: { gte: new Date(now - HOUR) } } }),
+            prisma.otpSmsLog.count({ where: { phone: input.phone, success: true, created_at: { gte: new Date(now - 24 * HOUR) } } }),
             prisma.otpSmsLog.count({ where: { success: true, created_at: { gte: startOfDay } } }),
+            prisma.otpSmsLog.findMany({
+                orderBy: { created_at: "desc" },
+                take: GATEWAY_REST_AFTER_FAILURES,
+                select: { success: true, created_at: true },
+            }),
         ]);
+        const resting = gatewayResting(
+            latestAttempts.map((attempt) => ({ success: attempt.success, secondsAgo: (now - attempt.created_at.getTime()) / 1000 })),
+        );
 
         const verdict = smsSendVerdict({
             secondsSinceLastCode: sinceLast,
@@ -108,13 +122,18 @@ export const sendLoginCode = async (input: {
         });
 
         if (!verdict.allowed && verdict.reason === "cooldown") throw tooSoon(verdict.waitSeconds);
-        // The caller's own doing, so no quiet switch to email: that would turn
-        // a limit on texts into a way to flood somebody's inbox instead.
-        if (!verdict.allowed && verdict.reason !== "platform_daily") throw tooMany();
+        // A number that has had its share of texts gets no more of them - but
+        // the code still goes by email when it may. The 60-second wait above
+        // applies to that route too, so this is no way to flood an inbox. Only
+        // an account that cannot be emailed is told to come back later.
+        const phoneLimited = !verdict.allowed && verdict.reason !== "platform_daily";
+        if (phoneLimited && !input.allowEmail) throw tooMany();
 
         const code = await createOtp(user.email, purpose, { ttlMinutes: OTP_SMS_TTL_MINUTES, channel: "sms" });
 
-        if (verdict.allowed) {
+        if (verdict.allowed && resting) {
+            console.error("[otp] The SMS gateway has refused the last few codes - sending by email and leaving it alone for a few minutes");
+        } else if (verdict.allowed) {
             // The wording is the super admin's to set - see otp_sms_template.
             const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
             const message = otpSmsText(PRODUCT_NAME, code, OTP_SMS_TTL_MINUTES, settings?.otp_sms_template);
@@ -136,6 +155,8 @@ export const sendLoginCode = async (input: {
             if (result.success) return { channel: "sms", target: maskPhone(input.phone) };
 
             console.error(`[otp] SMS code could not be sent (${result.error}) - ${input.allowEmail ? "falling back to email" : "no fallback available"}`);
+        } else if (phoneLimited) {
+            console.error("[otp] This number has been texted its limit of codes - sending by email");
         } else {
             console.error("[otp] Daily SMS cap reached - codes are going by email for the rest of the day");
         }

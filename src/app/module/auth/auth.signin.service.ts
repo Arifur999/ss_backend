@@ -8,6 +8,7 @@ import { prisma } from "../../lib/prisma.js";
 import { normalizeBdPhone, BD_PHONE_MESSAGE } from "../../shared/bdPhone.js";
 import {
     codeChannels,
+    codeIsOptional,
     isAccountVerified,
     loginStartStep,
     passwordNextStep,
@@ -196,6 +197,27 @@ const loginWithPassword = async (
         return finishWithCode(user, channel);
     }
 
+    // Proving an old account's number is asked for when it can be, and is
+    // never what keeps somebody out - see codeIsOptional. If the text cannot
+    // be sent (the gateway is refusing, the balance is gone, the number has
+    // had its share), or the person says it has not arrived, the correct
+    // password they have just typed signs them in.
+    if (codeIsOptional(step.reason)) {
+        if (payload.channel === "email") return issueSession(user);
+        try {
+            const sent = await sendOrReportCode(user, OTP_PURPOSE_PASSWORD_STEP, {
+                phone: user.login_phone,
+                allowEmail: false,
+                ip,
+            });
+            return { ...sent, reason: step.reason, canUseEmail: false, canSkip: true };
+        } catch (error) {
+            const refused = error instanceof AppError && (error.statusCode === status.TOO_MANY_REQUESTS || error.statusCode === status.SERVICE_UNAVAILABLE);
+            if (!refused) throw error;
+            return issueSession(user);
+        }
+    }
+
     const channels = codeChannels(user);
     const sent = await sendOrReportCode(user, OTP_PURPOSE_PASSWORD_STEP, {
         phone: channels.sms ? user.login_phone : null,
@@ -209,6 +231,7 @@ const loginWithPassword = async (
         reason: step.reason,
         // Whether "send it to my email instead" is worth offering.
         canUseEmail: channels.email && sent.channel === "sms",
+        canSkip: false,
     };
 };
 

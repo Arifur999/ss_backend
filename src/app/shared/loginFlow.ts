@@ -154,3 +154,26 @@ export function loginPhoneAfterEdit(input: { verified: boolean; typed: string })
     if (input.verified) return undefined;
     return input.typed || null;
 }
+
+/**
+ * Whether the code asked for after a correct password is a condition of
+ * getting in, or only something worth asking for.
+ *
+ * Proving an old account's number is the second kind. The account is real, its
+ * password was just typed correctly, and two-step sign-in is off - by the
+ * owner's own rule that is enough to be let in. The SMS confirmation is there
+ * to unlock signing in by code later; it is not what makes the sign-in safe.
+ *
+ * It was first built as a condition, and the first day showed why that was
+ * wrong: the gateway refused every text, so every existing customer who typed
+ * a correct password was sent hunting for a code in their email, and some were
+ * turned away altogether. So when that text cannot be sent, or the person
+ * says it has not arrived, they are simply signed in and asked again another
+ * day.
+ *
+ * Confirming a brand-new account and two-step sign-in stay conditions: without
+ * the code, the first has proved nothing and the second is the whole point.
+ */
+export function codeIsOptional(reason: CodeReason): boolean {
+    return reason === "confirm_phone";
+}

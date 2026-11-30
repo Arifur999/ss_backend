@@ -142,3 +142,27 @@ export function parseDailyCap(raw: string | undefined): number {
     if (String(raw ?? "").trim() === "" || !Number.isInteger(value) || value < 0) return OTP_SMS_DEFAULT_DAILY_CAP;
     return value;
 }
+
+/** After this many refusals in a row, SMS is not attempted for a while. */
+export const GATEWAY_REST_AFTER_FAILURES = 3;
+/** How long it is left alone before one message is allowed to try it again. */
+export const GATEWAY_REST_SECONDS = 5 * 60;
+
+/**
+ * Whether the gateway should be left alone for now.
+ *
+ * When it refuses everything - an empty balance, a content filter, an outage -
+ * every sign-up still paid a round trip to be told so before its code went by
+ * email. After a few refusals in a row the attempt is skipped: the code goes
+ * straight to the inbox. Once the newest refusal is a few minutes old, one
+ * message is allowed through to see whether the gateway has recovered, so
+ * nothing needs switching back on by hand.
+ *
+ * `recent` is the latest attempts, newest first.
+ */
+export function gatewayResting(recent: Array<{ success: boolean; secondsAgo: number }>): boolean {
+    const latest = recent.slice(0, GATEWAY_REST_AFTER_FAILURES);
+    if (latest.length < GATEWAY_REST_AFTER_FAILURES) return false;
+    if (latest.some((attempt) => attempt.success)) return false;
+    return latest[0]!.secondsAgo < GATEWAY_REST_SECONDS;
+}

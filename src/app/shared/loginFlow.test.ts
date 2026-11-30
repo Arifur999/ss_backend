@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
     codeChannels,
+    codeIsOptional,
     isAccountVerified,
     legacyLoginNeedsEmailCode,
     loginPhoneAfterEdit,
@@ -184,5 +185,21 @@ describe("loginPhoneAfterEdit", () => {
 
     it("leaves a proved number alone", () => {
         assert.equal(loginPhoneAfterEdit({ verified: true, typed: "01999999999" }), undefined);
+    });
+});
+
+describe("codeIsOptional", () => {
+    /**
+     * A correct password on a real account with two-step off is a sign-in. The
+     * one-time SMS confirmation must never be what keeps a customer out - on
+     * its first day the gateway refused every text and it did exactly that.
+     */
+    it("never makes proving an old account's number a condition of getting in", () => {
+        assert.equal(codeIsOptional("confirm_phone"), true);
+    });
+
+    it("keeps the code a condition for a new account and for two-step sign-in", () => {
+        assert.equal(codeIsOptional("verify_account"), false);
+        assert.equal(codeIsOptional("two_factor"), false);
     });
 });

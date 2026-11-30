@@ -6,6 +6,8 @@ import {
     OTP_SMS_PER_PHONE_DAY,
     OTP_SMS_PER_PHONE_HOUR,
     DEFAULT_OTP_SMS_TEMPLATE,
+    GATEWAY_REST_SECONDS,
+    gatewayResting,
     otpSmsText,
     otpTemplateProblem,
     parseDailyCap,
@@ -148,5 +150,32 @@ describe("smsParts", () => {
         assert.equal(smsParts("ক".repeat(70)).parts, 1);
         assert.equal(smsParts("ক".repeat(71)).parts, 2);
         assert.equal(smsParts("abc ক").unicode, true);
+    });
+});
+
+describe("gatewayResting", () => {
+    const refused = (secondsAgo: number) => ({ success: false, secondsAgo });
+    const sent = (secondsAgo: number) => ({ success: true, secondsAgo });
+
+    it("keeps trying while there is no run of refusals", () => {
+        assert.equal(gatewayResting([]), false);
+        assert.equal(gatewayResting([refused(5), refused(20)]), false);
+        assert.equal(gatewayResting([refused(5), sent(20), refused(40)]), false);
+    });
+
+    it("leaves the gateway alone after three refusals in a row", () => {
+        assert.equal(gatewayResting([refused(5), refused(20), refused(40)]), true);
+    });
+
+    /**
+     * Nobody has to switch SMS back on. Once the newest refusal is old enough
+     * the next code is allowed to try, and a success ends the rest.
+     */
+    it("lets one message try again once the newest refusal is a few minutes old", () => {
+        assert.equal(gatewayResting([refused(GATEWAY_REST_SECONDS), refused(GATEWAY_REST_SECONDS + 30), refused(GATEWAY_REST_SECONDS + 60)]), false);
+    });
+
+    it("stops resting as soon as a message goes through", () => {
+        assert.equal(gatewayResting([sent(2), refused(20), refused(40), refused(60)]), false);
     });
 });
