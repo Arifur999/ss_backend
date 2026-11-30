@@ -83,6 +83,32 @@ MRAM_SENDER_ID=<your approved sender id>
 Copy every value you already had on Railway. `openssl rand -hex 32` makes a
 good secret. Then lock the file down: `chmod 600 .env`.
 
+**Sign-in codes by SMS.** Registration and sign-in text a one-time code from
+the platform's own MRAM balance (the two `MRAM_` keys above), not from any
+shop's SMS wallet. Three optional settings:
+
+```env
+# The most codes sent by SMS in one day; past it, codes go by email until
+# midnight. This is the ceiling on what a script hammering the sign-in page
+# can cost. Default 1000; 0 turns SMS codes off entirely (everything by email).
+OTP_SMS_DAILY_CAP=1000
+# false = no code is asked for after a password, for anyone. The break-glass
+# for a day when neither SMS nor email can be delivered.
+LOGIN_OTP_ENABLED=true
+# Accounts that never get a code after their password (app store reviewers).
+REVIEW_LOGIN_EMAILS=
+```
+
+If the MRAM balance runs out, or the gateway is down, nothing breaks: the code
+goes to the account's email instead, and the reason is in
+`docker compose logs backend | grep "\[otp\]"`. Every attempt is also a row in
+the `otp_sms_log` table, which is what the per-number limits are counted from:
+
+```bash
+docker compose exec db psql -U postgres -d furniture_business -c \
+  "SELECT date_trunc('day', created_at) AS day, count(*) FILTER (WHERE success) AS sent, count(*) FILTER (WHERE NOT success) AS failed FROM otp_sms_log GROUP BY 1 ORDER BY 1 DESC LIMIT 14"
+```
+
 ---
 
 ## 4. First start
