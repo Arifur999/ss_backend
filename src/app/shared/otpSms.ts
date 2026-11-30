@@ -39,8 +39,59 @@ export const OTP_SMS_DEFAULT_DAILY_CAP = 1000;
  * "code" sits beside it because that is what phones look for when they offer
  * to fill it in.
  */
-export function otpSmsText(productName: string, code: string, minutes: number = OTP_SMS_TTL_MINUTES): string {
-    return `${productName} code: ${code}. Valid for ${minutes} minutes. Never share this code with anyone.`;
+export const DEFAULT_OTP_SMS_TEMPLATE = "{{app}} code: {{code}}. Valid for {{minutes}} minutes. Never share this code with anyone.";
+
+/**
+ * Why a template cannot be used, or null when it can.
+ *
+ * Only one thing is fatal: a message with no {{code}} in it sends nobody a
+ * code. Length is not checked here - a long message is merely billed as more
+ * than one part - but see smsParts for what a wording will cost.
+ */
+export function otpTemplateProblem(template: string): string | null {
+    const text = String(template ?? "").trim();
+    if (!text) return null;
+    if (!/{{\s*code\s*}}/.test(text)) return "The message must contain {{code}} - that is where the 6-digit code goes.";
+    if (text.length > 400) return "The message is too long.";
+    return null;
+}
+
+/**
+ * The text message for a code, from the super admin's wording or the built-in
+ * one.
+ *
+ * A saved wording that is blank, or has somehow lost its {{code}}, falls back
+ * to the built-in text rather than sending a message with no code in it.
+ */
+export function otpSmsText(
+    productName: string,
+    code: string,
+    minutes: number = OTP_SMS_TTL_MINUTES,
+    template?: string | null,
+): string {
+    const custom = String(template ?? "").trim();
+    const wording = custom && otpTemplateProblem(custom) === null ? custom : DEFAULT_OTP_SMS_TEMPLATE;
+    const values: Record<string, string> = { app: productName, code, minutes: String(minutes) };
+    return wording.replace(/{{\s*([a-z]+)\s*}}/g, (whole, key: string) => values[key] ?? whole);
+}
+
+/**
+ * How many SMS parts a message is billed as, and whether it goes as unicode.
+ *
+ * Plain ASCII fits 160 characters in one part (153 each when split); a single
+ * non-ASCII character - any Bangla - makes it unicode, 70 to a part (67 when
+ * split). Shown beside the wording so the price of a change is visible before
+ * it is saved.
+ */
+export function smsParts(message: string): { unicode: boolean; parts: number; length: number } {
+    let unicode = false;
+    for (let i = 0; i < message.length; i += 1) {
+        if (message.charCodeAt(i) > 127) { unicode = true; break; }
+    }
+    const length = message.length;
+    const single = unicode ? 70 : 160;
+    const split = unicode ? 67 : 153;
+    return { unicode, length, parts: length <= single ? 1 : Math.ceil(length / split) };
 }
 
 export type SmsSendCounts = {

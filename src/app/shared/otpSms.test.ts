@@ -5,8 +5,11 @@ import {
     OTP_SMS_DEFAULT_DAILY_CAP,
     OTP_SMS_PER_PHONE_DAY,
     OTP_SMS_PER_PHONE_HOUR,
+    DEFAULT_OTP_SMS_TEMPLATE,
     otpSmsText,
+    otpTemplateProblem,
     parseDailyCap,
+    smsParts,
     smsSendVerdict,
     type SmsSendCounts,
 } from "./otpSms.js";
@@ -94,5 +97,56 @@ describe("parseDailyCap", () => {
         for (const raw of [undefined, "", "  ", "abc", "-5", "12.5"]) {
             assert.equal(parseDailyCap(raw), OTP_SMS_DEFAULT_DAILY_CAP, String(raw));
         }
+    });
+});
+
+describe("a wording set by the super admin", () => {
+    it("fills in the code, the minutes and the product name", () => {
+        const text = otpSmsText("Furnify", "482913", 5, "{{app}}: apnar login code {{ code }}, meyad {{minutes}} minute.");
+        assert.equal(text, "Furnify: apnar login code 482913, meyad 5 minute.");
+    });
+
+    it("can be Bangla", () => {
+        const text = otpSmsText("Furnify", "482913", 5, "{{app}} লগইন কোড: {{code}}");
+        assert.equal(text, "Furnify লগইন কোড: 482913");
+        assert.deepEqual(smsParts(text), { unicode: true, length: text.length, parts: 1 });
+    });
+
+    /**
+     * A message with no code in it is worse than no message: the owner is
+     * charged for a text that lets nobody in.
+     */
+    it("falls back to the built-in wording when the saved one has no {{code}}", () => {
+        assert.equal(otpSmsText("Furnify", "482913", 5, "Welcome to Furnify"), otpSmsText("Furnify", "482913"));
+        assert.equal(otpSmsText("Furnify", "482913", 5, "   "), otpSmsText("Furnify", "482913"));
+        assert.equal(otpSmsText("Furnify", "482913", 5, null), otpSmsText("Furnify", "482913"));
+    });
+
+    it("leaves an unknown placeholder as it was typed", () => {
+        assert.equal(otpSmsText("Furnify", "482913", 5, "{{code}} {{name}}"), "482913 {{name}}");
+    });
+});
+
+describe("otpTemplateProblem", () => {
+    it("accepts a wording with the code in it, and an empty one", () => {
+        assert.equal(otpTemplateProblem(DEFAULT_OTP_SMS_TEMPLATE), null);
+        assert.equal(otpTemplateProblem(""), null);
+    });
+
+    it("refuses a wording that would send no code", () => {
+        assert.match(otpTemplateProblem("Welcome to Furnify") ?? "", /{{code}}/);
+    });
+});
+
+describe("smsParts", () => {
+    it("counts one part up to 160 plain characters, then splits at 153", () => {
+        assert.equal(smsParts("a".repeat(160)).parts, 1);
+        assert.equal(smsParts("a".repeat(161)).parts, 2);
+    });
+
+    it("counts one part up to 70 characters once any is not ASCII", () => {
+        assert.equal(smsParts("ক".repeat(70)).parts, 1);
+        assert.equal(smsParts("ক".repeat(71)).parts, 2);
+        assert.equal(smsParts("abc ক").unicode, true);
     });
 });

@@ -115,7 +115,10 @@ export const sendLoginCode = async (input: {
         const code = await createOtp(user.email, purpose, { ttlMinutes: OTP_SMS_TTL_MINUTES, channel: "sms" });
 
         if (verdict.allowed) {
-            const result = await sendSms(normalizeNumber(input.phone), otpSmsText(PRODUCT_NAME, code), "transactional");
+            // The wording is the super admin's to set - see otp_sms_template.
+            const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
+            const message = otpSmsText(PRODUCT_NAME, code, OTP_SMS_TTL_MINUTES, settings?.otp_sms_template);
+            const result = await sendSms(normalizeNumber(input.phone), message, "transactional");
 
             // Logged whether or not it went: the request was made, and the
             // limits above are counted from these rows.

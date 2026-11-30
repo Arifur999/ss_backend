@@ -185,6 +185,13 @@ model PlatformSetting {
   reminder_subject String @default("Your subscription expires in {{days_left}} days")
   reminder_body    String @default("") @db.Text
 
+  // The wording of the sign-in code SMS, with {{code}}, {{minutes}} and
+  // {{app}} placeholders. Empty means the built-in wording in
+  // shared/otpSms.ts. It is editable because the wording is not ours alone to
+  // decide: the SMS gateway runs every message past a content filter, and may
+  // only accept text matching a template it has approved for the account.
+  otp_sms_template String @default("")
+
   updated_at DateTime @updatedAt
 
   @@map("platform_settings")
