@@ -15,8 +15,18 @@ import { execSync } from "node:child_process";
 const REPO = process.env.DEPLOY_STATUS_REPO || "Arifur999/ss_backend";
 const API = `https://api.github.com/repos/${REPO}/actions`;
 
+// Without a token GitHub allows 60 requests an hour from one address, which
+// is plenty for asking now and then and not for asking in a loop. Set
+// GITHUB_TOKEN to lift that.
 const get = async (url) => {
-    const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    const headers = { Accept: "application/vnd.github+json" };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const res = await fetch(url, { headers });
+    if (res.status === 403 || res.status === 429) {
+        throw new Error(
+            `GitHub is rate-limiting this address (60 requests an hour without a token). Wait a while, set GITHUB_TOKEN, or open https://github.com/${REPO}/actions`,
+        );
+    }
     if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${url}`);
     return res.json();
 };
