@@ -54,3 +54,15 @@ export const updateSmsPurchaseZodSchema = z.object({
 });
 
 export type IUpdateSmsPurchasePayload = z.infer<typeof updateSmsPurchaseZodSchema>;
+
+// The wording of the sign-in code SMS. What it must contain is checked in the
+// service (shared/otpSms.ts), where the rule has a test.
+export const otpSmsTemplateZodSchema = z.object({
+    template: z.string("Template must be string").max(400, "The message is too long"),
+});
+
+export const otpSmsTestZodSchema = z.object({
+    phone: z.string("Phone must be string").trim().min(1, "Phone number is required").max(40, "Too long"),
+    // Absent tests the saved wording; present tests this one without saving it.
+    template: z.string("Template must be string").max(400, "The message is too long").optional(),
+});

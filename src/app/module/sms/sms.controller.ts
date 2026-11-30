@@ -79,6 +79,21 @@ const getOtpSmsLog = catchAsync(async (req: Request, res: Response) => {
     sendResponse(res, { success: true, httpStatus: status.OK, message: "Sign-in code SMS log retrieved successfully", data: result });
 });
 
+const setOtpSmsTemplate = catchAsync(async (req: Request, res: Response) => {
+    const result = await SmsService.setOtpSmsTemplate(req.body.template);
+    sendResponse(res, { success: true, httpStatus: status.OK, message: "Sign-in code wording saved", data: result });
+});
+
+const sendOtpSmsTest = catchAsync(async (req: Request, res: Response) => {
+    const result = await SmsService.sendOtpSmsTest(req.body.phone, req.body.template);
+    sendResponse(res, {
+        success: true,
+        httpStatus: status.OK,
+        message: result.success ? "The gateway accepted the test message" : `The gateway refused the test message: ${result.error}`,
+        data: result,
+    });
+});
+
 export const SmsController = {
     getMyWallet,
     getPackages,
@@ -94,4 +109,6 @@ export const SmsController = {
     updatePurchaseStatus,
     getMasterBalance,
     getOtpSmsLog,
+    setOtpSmsTemplate,
+    sendOtpSmsTest,
 };

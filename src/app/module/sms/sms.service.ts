@@ -1,3 +1,7 @@
+import { PRODUCT_NAME } from "../../config/brand.js";
+import { BD_PHONE_MESSAGE, normalizeBdPhone } from "../../shared/bdPhone.js";
+import { DEFAULT_OTP_SMS_TEMPLATE, OTP_SMS_TTL_MINUTES, otpSmsText, otpTemplateProblem, smsParts } from "../../shared/otpSms.js";
+import { DEFAULT_REMINDER_BODY, DEFAULT_REMINDER_SUBJECT } from "../../utils/defaultReminderTemplate.js";
 import { maskPhone } from "../../shared/loginIdentifier.js";
 import { env } from "../../../config/env.js";
 import status from "http-status";
@@ -342,6 +346,60 @@ const getMasterBalance = async () => {
 // for the person signing up, and invisible to whoever runs the platform. This
 // is where it becomes visible: how many went, how many did not, and the
 // gateway's own reason for each one that did not.
+// Save the wording of the sign-in code SMS. Empty goes back to the built-in
+// text. The gateway decides what it will carry - its content filter refused
+// the built-in wording as spam on the first real send - so the wording has to
+// be changeable without a deploy.
+const setOtpSmsTemplate = async (rawTemplate: string) => {
+    const template = String(rawTemplate ?? "").trim();
+    const problem = otpTemplateProblem(template);
+    if (problem) throw new AppError(status.BAD_REQUEST, problem);
+
+    const existing = await prisma.platformSetting.findFirst({ select: { id: true } });
+    if (existing) {
+        await prisma.platformSetting.update({ where: { id: existing.id }, data: { otp_sms_template: template } });
+    } else {
+        // The settings table has one row, created on first use.
+        await prisma.platformSetting.create({
+            data: { reminder_subject: DEFAULT_REMINDER_SUBJECT, reminder_body: DEFAULT_REMINDER_BODY, otp_sms_template: template },
+        });
+    }
+
+    return getOtpSmsLog();
+};
+
+// Send one sample code SMS to a number the super admin names, and hand back
+// what the gateway said. The code in it (123456) opens nothing: no code is
+// stored anywhere. This is how a wording is tried before it is saved.
+const sendOtpSmsTest = async (rawPhone: string, rawTemplate: string | undefined) => {
+    const phone = normalizeBdPhone(rawPhone);
+    if (!phone) throw new AppError(status.BAD_REQUEST, BD_PHONE_MESSAGE);
+
+    let template = rawTemplate;
+    if (template === undefined) {
+        const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
+        template = settings?.otp_sms_template ?? "";
+    }
+    const problem = otpTemplateProblem(template);
+    if (problem) throw new AppError(status.BAD_REQUEST, problem);
+
+    const message = otpSmsText(PRODUCT_NAME, "123456", OTP_SMS_TTL_MINUTES, template);
+    const result = await sendViaGateway(normalizeNumber(phone), message, "transactional");
+
+    await prisma.otpSmsLog.create({
+        data: { phone, purpose: "test", success: result.success, error: result.success ? "" : result.error.slice(0, 300) },
+    });
+
+    return {
+        success: result.success,
+        error: result.error,
+        // The gateway's own words, whatever we read them as.
+        raw: result.raw.slice(0, 300),
+        message,
+        parts: smsParts(message),
+    };
+};
+
 const getOtpSmsLog = async () => {
     const now = Date.now();
     const startOfDay = new Date(now);
@@ -356,7 +414,17 @@ const getOtpSmsLog = async () => {
         prisma.otpSmsLog.findMany({ orderBy: { created_at: "desc" }, take: 25 }),
     ]);
 
+    const settings = await prisma.platformSetting.findFirst({ select: { otp_sms_template: true } }).catch(() => null);
+    const template = settings?.otp_sms_template ?? "";
+    const preview = otpSmsText(PRODUCT_NAME, "123456", OTP_SMS_TTL_MINUTES, template);
+
     return {
+        // The wording in use: the saved one, or the built-in one when none is
+        // saved. `preview` is exactly what a phone would receive.
+        template,
+        default_template: DEFAULT_OTP_SMS_TEMPLATE,
+        preview,
+        preview_parts: smsParts(preview),
         // False means MRAM_API_KEY / MRAM_SENDER_ID are missing on the server:
         // every code goes by email and nothing is even attempted.
         gateway_configured: isMramConfigured(),
@@ -431,4 +499,6 @@ export const SmsService = {
     updatePurchaseStatus,
     getMasterBalance,
     getOtpSmsLog,
+    setOtpSmsTemplate,
+    sendOtpSmsTest,
 };

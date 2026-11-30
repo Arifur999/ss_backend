@@ -5,6 +5,8 @@ import { validateRequest } from "../../middleware/validateRequest.js";
 import { SmsController } from "./sms.controller.js";
 import {
     createSmsPackageZodSchema,
+    otpSmsTemplateZodSchema,
+    otpSmsTestZodSchema,
     sendSmsZodSchema,
     submitSmsPurchaseZodSchema,
     updateSmsPackageZodSchema,
@@ -22,6 +24,8 @@ router.get("/admin/purchases", checkAuth(Role.super_admin), SmsController.getAll
 router.patch("/admin/purchases/:id", checkAuth(Role.super_admin), validateRequest(updateSmsPurchaseZodSchema), SmsController.updatePurchaseStatus);
 router.get("/admin/balance", checkAuth(Role.super_admin), SmsController.getMasterBalance);
 router.get("/admin/otp-log", checkAuth(Role.super_admin), SmsController.getOtpSmsLog);
+router.put("/admin/otp-template", checkAuth(Role.super_admin), validateRequest(otpSmsTemplateZodSchema), SmsController.setOtpSmsTemplate);
+router.post("/admin/otp-test", checkAuth(Role.super_admin), validateRequest(otpSmsTestZodSchema), SmsController.sendOtpSmsTest);
 
 // ---- Owner ----
 router.get("/wallet", checkAuth(Role.owner), SmsController.getMyWallet);
