@@ -16,6 +16,21 @@ model User {
   // the 6-digit OTP sent to their email at registration (or at login if
   // they never verified). Team users created by an owner are auto-verified.
   email_verified Boolean   @default(false)
+  // The number this account signs in with: 01XXXXXXXXX, unique, or null when
+  // the account has none. Kept apart from "phone", which is a contact field
+  // anybody may type anything into - an owner fills it in for their staff, and
+  // several accounts may share one. A sign-in number has to be exactly one
+  // account's, so it has its own column with its own unique index.
+  login_phone    String?   @unique
+  // True once a code sent to login_phone by SMS has been typed back - the
+  // proof that whoever holds this account also holds that SIM. Only then does
+  // a text message alone sign somebody in. Numbers copied over from "phone"
+  // when this column was added start false: nobody ever proved those, and a
+  // mistyped one belongs to a stranger.
+  phone_verified Boolean   @default(false)
+  // Whether signing in with the password also asks for a code. Off unless the
+  // user turns it on in Settings.
+  two_factor_enabled Boolean @default(false)
   // Bumped whenever every existing session for this user must stop working -
   // today that means a password change, whether the user reset it themselves or
   // an owner set a new one for their staff. The number is stamped into each
@@ -196,9 +211,15 @@ model ReminderLog {
 // - last_sent_at: resend cooldown (60s) is measured from here
 model Otp {
   id           String   @id @default(uuid())
+  // Which account the code is for: always the user's email address, whichever
+  // way the code travels. It is the one identifier every account has.
   email        String
   code_hash    String
   purpose      String   @default("verify_email")
+  // How the code actually reached the user: "email" or "sms". What a typed-back
+  // code proves depends on it - one that arrived by email says nothing about
+  // who holds the phone.
+  channel      String   @default("email")
   expires_at   DateTime
   attempts     Int      @default(0)
   last_sent_at DateTime @default(now())
@@ -206,6 +227,31 @@ model Otp {
 
   @@index([email, purpose])
   @@map("otps")
+}
+
+// Every one-time code the platform has tried to send by SMS.
+//
+// These go out on the platform's own MRAM balance, not a shop's wallet, so
+// this is both the bill and the brake: the per-number and per-day limits in
+// shared/otpSms.ts are counted from here. Kept after the code itself is used
+// and deleted, which is why it is not a column on otps.
+model OtpSmsLog {
+  id         String   @id @default(uuid())
+  // 01XXXXXXXXX, as normalised by shared/bdPhone.ts.
+  phone      String
+  purpose    String
+  user_id    String?
+  ip         String   @default("")
+  // Whether the gateway accepted it. A refused send still counts against the
+  // limits: the request was made, and a caller hammering a dead gateway is
+  // not owed more attempts.
+  success    Boolean  @default(false)
+  error      String   @default("")
+  created_at DateTime @default(now())
+
+  @@index([phone, created_at])
+  @@index([created_at])
+  @@map("otp_sms_log")
 }
 
 // Server-backed recycle bin (was localStorage before). Pages push a snapshot
