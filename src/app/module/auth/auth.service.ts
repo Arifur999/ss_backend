@@ -6,13 +6,15 @@ import AppError from "../../errorHelpers/AppError.js";
 import { IRequestUser } from "../../interfaces/requestUser.interface.js";
 import { prisma } from "../../lib/prisma.js";
 import { skipsLoginOtp } from "../../shared/loginOtp.js";
-import { TRIAL_DAYS, freeTrialFields } from "../subscription/planSelection.js";
+import { TRIAL_DAYS, freeTrialFields, hasLiveAccess } from "../subscription/planSelection.js";
 import { logAdminActivity } from "../../utils/activityLog.js";
 import { invalidateUser } from "../../utils/authCache.js";
+import { sendTemplatedEmail } from "../../utils/email.js";
 import { OTP_PURPOSE_RESET_PASSWORD, otpUtils } from "../../utils/otp.js";
 import { SIGNUP_SMS_CREDITS } from "../../utils/smsGrants.js";
 import { checkOwnerSubscriptionExpiry } from "../../utils/subscription.js";
 import { newSessionExp, sessionTimeLeftMs, tokenUtils } from "../../utils/token.js";
+import { buildTrialStartedHtml, trialStartedSubject } from "../../utils/trialStarted.js";
 import { ILoginPayload, IRegisterOwnerPayload } from "./auth.interface.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -173,6 +175,41 @@ const issueSession = async (user: {
     };
 };
 
+// Tells a new owner their free trial is running and when it ends.
+//
+// Sent when the email address is first confirmed rather than at registration:
+// that is the moment the account becomes usable, and an address nobody has
+// proved they own should not be sent anything but the code. Only for a trial
+// that is actually live - an old sign-up verifying late, with its trial long
+// gone, must not be told one has started.
+//
+// Never throws and is never awaited by the caller: a mail provider having a
+// bad minute must not stop somebody signing in.
+const sendTrialStartedEmail = async (user: { id: string; email: string; full_name: string }) => {
+    try {
+        const [subscription, settings] = await Promise.all([
+            prisma.ownerSubscription.findUnique({ where: { owner_id: user.id } }),
+            prisma.platformSetting.findFirst().catch(() => null),
+        ]);
+        if (!subscription || subscription.plan_type !== "free_trial") return;
+        if (!hasLiveAccess(subscription, new Date())) return;
+
+        await sendTemplatedEmail(
+            user.email,
+            trialStartedSubject(TRIAL_DAYS),
+            buildTrialStartedHtml({
+                ownerName: user.full_name || "",
+                businessName: subscription.business_name || "",
+                trialDays: TRIAL_DAYS,
+                expiry: subscription.expiry_date,
+                supportNumber: settings?.support_number,
+            }),
+        );
+    } catch (error) {
+        console.log("[mail] trial-started email failed:", error);
+    }
+};
+
 // Step 2 of registration (and of unverified logins): the user submits the
 // 6-digit code from their inbox. On success we flag the account verified and
 // issue the auth cookies - this IS the login.
@@ -195,6 +232,12 @@ const verifyEmailOtp = async (email: string, code: string) => {
     });
     // checkAuth reads email_verified from its cache.
     invalidateUser(user.id);
+
+    // First confirmation only. Every later login passes through here too, and
+    // a returning owner has no trial starting.
+    if (!user.email_verified && user.role === Role.owner) {
+        void sendTrialStartedEmail(verifiedUser);
+    }
 
     // Code accepted -> this is the moment a session actually starts.
     return issueSession(verifiedUser);
